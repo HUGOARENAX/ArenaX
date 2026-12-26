@@ -18,6 +18,7 @@ const ES={pending:'Pendiente',confirmed:'Confirmada',cancelled:'Cancelada',compl
 let user,courts=[],res=[],month=local(Date.now()).slice(0,7);
 const money=l=>'$'+l.reduce((a,r)=>a+ +r.price,0).toFixed(2);
 const sold=r=>r.status==='confirmed'||r.status==='completed';
+const f=(id,l,v,t='text')=>`<small>${l}</small><input id="${id}" type="${t}" value="${esc(v??'')}">`;
 const card=(t,v,n,c)=>`<div class="c"><small>${t}</small><strong style="color:${c}">${v}</strong><small>${n}</small></div>`;
 const btn=(t,a,c='')=>`<button class="${c}" data-a="${a}">${t}</button>`;
 async function load(){
@@ -25,19 +26,20 @@ async function load(){
  if(!user){$('v').innerHTML=`<div class="c" style="max-width:360px;margin:auto"><h2>Acceso de administradores</h2><input id="em" type="email" placeholder="Correo"><input id="pw" type="password" placeholder="Contraseña">${btn('Entrar','in','o')}</div>`;return}
  const me=await q(sb.from('profiles').select('role').eq('id',user.id).single());
  if(me.role!=='admin'){$('v').innerHTML='<h2>Acceso restringido</h2><p>Esta cuenta no administra canchas.</p>'+btn('Cerrar sesión','out');return}
- const cx=await q(sb.from('sports_complexes').select('*,courts(*)').eq('owner_id',user.id));
- courts=cx.flatMap(x=>x.courts.map(c=>({...c,cx:x.name})));
+ const cx=await q(sb.from('sports_complexes').select('*,courts(*,operating_hours(*))').eq('owner_id',user.id));
+ courts=cx.flatMap(x=>x.courts.map(c=>({...c,cx:x.name,x})));
  res=courts.length?await q(sb.from('reservations').select('*,courts(name),profiles(full_name,phone)').in('court_id',courts.map(c=>c.id)).order('starts_at',{ascending:false})):[];
  draw()}
 function draw(){
- const m=res.filter(r=>local(r.starts_at).startsWith(month)),ok=m.filter(sold),total=ok.reduce((a,r)=>a+ +r.price,0);
+ const wait=res.filter(r=>r.status==='pending'&&new Date(r.starts_at)>new Date()).length,m=res.filter(r=>local(r.starts_at).startsWith(month)),ok=m.filter(sold),total=ok.reduce((a,r)=>a+ +r.price,0);
  const by=courts.map(c=>({c,l:ok.filter(r=>r.court_id===c.id)})).map(x=>({...x,t:x.l.reduce((a,r)=>a+ +r.price,0)})).sort((a,b)=>b.t-a.t);
  $('v').innerHTML=`<div class="row"><h2>Tu negocio</h2><input id="mo" type="month" value="${month}" style="width:auto"></div>
+${wait?`<div class="c pending">🔔 Tienes ${wait} por confirmar (revisa el mes de cada una)</div>`:''}${btn('↻ Actualizar','refresh')}
 <div class="g">${card('INGRESOS DEL MES',money(ok),'Confirmadas y completadas','#4ade80')}${card('POR CONFIRMAR',money(m.filter(r=>r.status==='pending')),m.filter(r=>r.status==='pending').length+' reservas','#fbbf24')}${card('RESERVAS',ok.length,'en el mes','#60a5fa')}${card('CANCHA TOP',by[0]?.t?esc(by[0].c.name):'—',by[0]?.t?'$'+by[0].t.toFixed(2):'Sin datos','#fb923c')}</div>
 <p>Valores según reservas. Los pagos se cobran fuera de la app.</p>
-<h3>Quién reservó</h3>${m.map(r=>`<div class="c" style="margin-bottom:8px"><div class="row"><b>${esc(r.profiles?.full_name||'Jugador')}</b><span class="tag ${r.status}">${ES[r.status]}</span></div><p>${esc(r.courts.name)} · ${when(r.starts_at)} · $${r.price}<br>📞 ${esc(r.profiles?.phone||'Sin teléfono')}</p>${r.status==='pending'?btn('Confirmar','st:'+r.id+':confirmed','o'):''}${r.status==='confirmed'&&new Date(r.ends_at)<=new Date()?btn('Completar','st:'+r.id+':completed'):''}${r.status==='pending'||r.status==='confirmed'?btn('Cancelar','st:'+r.id+':cancelled'):''}</div>`).join('')||'<p>No hay reservas en este mes.</p>'}
-<h3>Tus canchas</h3><div class="g">${by.map(({c,l,t},i)=>`<div class="c"><div class="top" style="background:linear-gradient(135deg,${['#06b6d4,#2563eb','#10b981,#059669','#f97316,#dc2626','#8b5cf6,#6d28d9','#ec4899,#9333ea'][i%5]})"></div><b>${esc(c.name)}</b><p>${esc(c.cx)} · ${l.length} reservas · $${t.toFixed(2)}</p><div class="bar"><i style="width:${total?t/total*100:0}%"></i></div><input id="p${c.id}" type="number" value="${c.price}" aria-label="Precio por hora">${btn('Guardar precio','price:'+c.id,'o')}</div>`).join('')}</div>
-<h3>Bloquear un horario</h3><div class="c"><select id="bc">${courts.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><input id="bd" type="date" value="${local(Date.now())}"><input id="bh" type="number" min="0" max="23" placeholder="Hora (0 a 23)">${btn('Bloquear','block','o')}</div>
+<h3>Quién reservó</h3>${m.map(r=>`<div class="c" style="margin-bottom:8px"><div class="row"><b>${esc(r.note||r.profiles?.full_name||'Jugador')}</b><span class="tag ${r.status}">${ES[r.status]}</span></div><p>${esc(r.courts.name)} · ${when(r.starts_at)} · $${r.price}<br>📞 ${esc(r.note?'Reserva manual':r.profiles?.phone||'Sin teléfono')}</p>${!r.note&&r.profiles?.phone?`<a style="color:#4ade80" target="_blank" rel="noopener" href="https://wa.me/${r.profiles.phone.replace(/\D/g,'').replace(/^0/,'593')}">Escribir por WhatsApp</a><br>`:''}${r.status==='pending'?btn('Confirmar','st:'+r.id+':confirmed','o'):''}${r.status==='confirmed'&&new Date(r.ends_at)<=new Date()?btn('Completar','st:'+r.id+':completed'):''}${r.status==='pending'||r.status==='confirmed'?btn('Cancelar','st:'+r.id+':cancelled'):''}</div>`).join('')||'<p>No hay reservas en este mes.</p>'}
+<h3>Tus canchas</h3><div class="g">${by.map(({c,l,t},i)=>`<div class="c"><div class="top" style="background:linear-gradient(135deg,${['#06b6d4,#2563eb','#10b981,#059669','#f97316,#dc2626','#8b5cf6,#6d28d9','#ec4899,#9333ea'][i%5]})"></div><b>${esc(c.name)}</b><p>${esc(c.cx)} · ${l.length} reservas · $${t.toFixed(2)}</p><div class="bar"><i style="width:${total?t/total*100:0}%"></i></div>${c.active?'':'<p>Oculta para jugadores</p>'}<details><summary>Editar cancha</summary>${f('n'+c.id,'Nombre',c.name)}${f('p'+c.id,'Precio por hora',c.price,'number')}${f('o'+c.id,'Abre (hora 0-23)',c.operating_hours[0]?.open_hour??8,'number')}${f('z'+c.id,'Cierra (hora 1-24)',c.operating_hours[0]?.close_hour??22,'number')}${f('h'+c.id,'Horas mínimas para cancelar',c.x.cancel_hours,'number')}${f('w'+c.id,'WhatsApp del negocio',c.x.whatsapp)}${f('a'+c.id,'Dirección',c.x.address)}<small>Foto (máx. 5 MB)</small><input id="f${c.id}" type="file" accept="image/jpeg,image/png,image/webp"><label><input id="v${c.id}" type="checkbox" style="width:auto" ${c.active?'checked':''}> Visible para jugadores</label><br>${btn('Guardar cambios','save:'+c.id,'o')}</details></div>`).join('')}</div>
+<h3>Anotar reserva por teléfono o bloquear</h3><div class="c"><select id="bc">${courts.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><input id="bd" type="date" value="${local(Date.now())}"><input id="bh" type="number" min="0" max="23" placeholder="Hora (0 a 23)"><input id="bn" placeholder="Nombre del cliente">${btn('Anotar reserva','manual','o')}${btn('Solo bloquear','block')}</div>
 <h3>Agregar cancha</h3><div class="c"><input id="cx" placeholder="Nombre del complejo"><input id="ad" placeholder="Dirección"><input id="cn" placeholder="Nombre de la cancha"><select id="cs">${['Fútbol','Vóley','Básquet','Tenis','Pádel'].map(x=>`<option>${x}</option>`).join('')}</select><input id="cp" type="number" placeholder="Precio por hora">${btn('Registrar (8:00 a 22:00)','add','o')}</div>`}
 document.addEventListener('change',e=>{if(e.target.id==='mo'&&e.target.value){month=e.target.value;draw()}});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;const [a,x,y]=b.dataset.a.split(':');$('m').textContent='';b.disabled=true;
@@ -47,8 +49,15 @@ try{
  if(a==='st')await q(sb.rpc('set_status',{p_id:x,p_status:y}));
  if(a==='price')await q(sb.from('courts').update({price:+val('p'+x)}).eq('id',x));
  if(a==='block'){if(!val('bh'))throw Error('Escribe la hora');await q(sb.rpc('block_hour',{p_court:val('bc'),p_date:val('bd'),p_hour:+val('bh')}))}
+ if(a==='manual'){if(!val('bh')||!val('bn'))throw Error('Escribe hora y nombre');await q(sb.rpc('manual_reservation',{p_court:val('bc'),p_date:val('bd'),p_hour:+val('bh'),p_note:val('bn')}))}
+ if(a==='save'){const c=courts.find(c=>c.id===x),o=+val('o'+x),z=+val('z'+x),file=$('f'+x).files[0];if(!val('n'+x)||!(+val('p'+x)>0)||!(o>=0&&z>o&&z<=24))throw Error('Revisa nombre, precio y horario');
+  const up={name:val('n'+x),price:+val('p'+x),active:$('v'+x).checked};
+  if(file){const path=user.id+'/'+x+'-'+Date.now();await q(sb.storage.from('fotos').upload(path,file));up.photo_url=sb.storage.from('fotos').getPublicUrl(path).data.publicUrl}
+  await q(sb.from('courts').update(up).eq('id',x));
+  await q(sb.from('sports_complexes').update({cancel_hours:+val('h'+x),whatsapp:val('w'+x),address:val('a'+x)}).eq('id',c.complex_id));
+  await q(sb.from('operating_hours').upsert([0,1,2,3,4,5,6].map(w=>({court_id:x,weekday:w,open_hour:o,close_hour:z}))))}
  if(a==='add'){if(!val('cx')||!val('cn')||!(+val('cp')>0))throw Error('Completa complejo, cancha y precio');
-  const s=await q(sb.from('sports_complexes').insert({name:val('cx'),address:val('ad')}).select().single());
+  const s=courts.find(c=>c.cx===val('cx'))?.x||await q(sb.from('sports_complexes').insert({name:val('cx'),address:val('ad')}).select().single());
   const c=await q(sb.from('courts').insert({complex_id:s.id,name:val('cn'),sport:val('cs'),price:+val('cp')}).select().single());
   await q(sb.from('operating_hours').insert([0,1,2,3,4,5,6].map(w=>({court_id:c.id,weekday:w,open_hour:8,close_hour:22}))))}
  await load();if(!['in','out'].includes(a))$('m').textContent='✅ Guardado'
